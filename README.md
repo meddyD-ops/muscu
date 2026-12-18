@@ -66,11 +66,16 @@ Tout se passe dans `programmes.js`. Un exercice ressemble a ceci :
 - `court` est le libelle de l'onglet, `nom` le titre complet de la seance
 - zones possibles : pectoraux, epaules, biceps, triceps, dos, quadriceps, ischios, fessiers, mollets
 
-## Interpretations a confirmer avec le coach
+## Programme d'Axelle
 
-Programme d'Axelle, deux lignes de la feuille regroupent deux exercices :
-`Triceps extension / Curl biceps` et `Abducteurs / Adducteurs`. Ils sont traites ici comme
-des paires enchainees, avec les series de la ligne appliquees a chacun.
+Il suit ce qu'elle fait en salle, pas le decoupage haut / bas de sa feuille. Deux seances par
+semaine, comme pour Meddy : full body A et B, qui alternent haut et bas du corps a chaque exercice,
+cardio 5 min au debut et 10 a 20 min a la fin. L'option Egym de la feuille n'est plus dans l'app.
+
+Les id d'exercices de l'ancien decoupage (h2, x3...) sont conserves, pour garder les charges et
+les photos. L'elevation frontale remplace le shoulders press avec un nouvel id (`h9`). Les seances
+archivees avant ce changement gardent leur ancienne lettre dans l'historique : `Seance H` pour
+haut du corps, `Seance B` pour bas du corps (a ne pas confondre avec le nouveau full body B).
 
 ## Phase 2, prevue
 
