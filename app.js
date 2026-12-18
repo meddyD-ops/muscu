@@ -8,6 +8,7 @@ const Etat = {
   minuteur: null,     // { finA, total, nom }
   modale: null,
   ciblephoto: null,
+  reperes: {},        // charges des seances archivees, par nom d'exercice
 };
 
 const $ = (s, r) => (r || document).querySelector(s);
@@ -18,6 +19,8 @@ const el = (t, c, txt) => {
   return n;
 };
 
+const ICONE_CHECK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+
 function mmss(s) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
@@ -26,9 +29,26 @@ function jourCourt(iso) {
   return new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 }
 
+function jourLong() {
+  const t = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/* Lit une charge saisie ("62.5", "62,5", "?") ; null si ce n'est pas un nombre */
+function nombre(v) {
+  const n = parseFloat(String(v == null ? "" : v).replace(",", "."));
+  return isNaN(n) ? null : n;
+}
+
+/* Affichage a la francaise, sans decimales inutiles */
+function fmt(n, dec) {
+  const p = Math.pow(10, dec == null ? 2 : dec);
+  return String(Math.round(n * p) / p).replace(".", ",");
+}
+
 function sauver() {
   if (!Store.enregistrer(Etat.etat)) {
-    alerte("Le navigateur a refuse d'enregistrer. Verifie l'espace de stockage.");
+    alerte("Le navigateur a refusé d'enregistrer. Vérifie l'espace de stockage.");
   }
 }
 
@@ -36,6 +56,32 @@ function alerte(msg) {
   const z = $("#alerte");
   z.textContent = msg;
   z.hidden = !msg;
+}
+
+/* --- Reperes : derniere seance et meilleure charge de chaque exercice ---
+   Calcules sur les seances archivees uniquement, jamais sur la seance en cours,
+   sinon un record se comparerait a lui-meme. Les lignes archivees ne portent que
+   le nom de l'exercice : renommer un exercice repart donc de zero pour les records. */
+
+function calculerReperes() {
+  const out = {};
+  Store.seances(Etat.etat).forEach((s) => {
+    (s.lignes || []).forEach((l) => {
+      const r = out[l.nom] || (out[l.nom] = { derniere: null, max: null });
+      if (!r.derniere) r.derniere = l.charges || [];
+      (l.charges || []).forEach((c) => {
+        const n = nombre(c);
+        if (n != null && (r.max == null || n > r.max)) r.max = n;
+      });
+    });
+  });
+  return out;
+}
+
+function estRecord(exo, poids) {
+  const r = Etat.reperes[exo.nom];
+  const n = nombre(poids);
+  return !!(r && r.max != null && n != null && n > r.max);
 }
 
 /* --- Schema du corps --- */
@@ -93,9 +139,32 @@ function journalCourant() {
   return e.enCours.journal;
 }
 
+function compterSeries(s, journal) {
+  const muscu = s.exercices.filter((x) => !x.cardio);
+  return {
+    total: muscu.reduce((n, x) => n + x.series, 0),
+    faites: muscu.reduce((n, x) => n + journal[x.id].filter((r) => r.fait).length, 0),
+  };
+}
+
+function toutesValidees(journal) {
+  return Object.keys(journal).reduce((n, k) => n + journal[k].filter((r) => r.fait).length, 0);
+}
+
+/* Minutes ecoulees depuis la premiere serie validee, null si rien n'est commence
+   ou si la valeur n'a pas de sens (seance ouverte la veille et jamais terminee). */
+function minutesSeance() {
+  const e = Etat.etat;
+  if (!e.enCours || !e.enCours.debut || !toutesValidees(e.enCours.journal)) return null;
+  const m = Math.floor((Date.now() - new Date(e.enCours.debut).getTime()) / 60000);
+  return m >= 0 && m < 300 ? m : null;
+}
+
 function validerSerie(exo, i) {
   const j = journalCourant();
   const deja = j[exo.id][i].fait;
+  // Le chrono de seance part de la premiere serie validee, pas de l'ouverture de l'app.
+  if (!deja && toutesValidees(j) === 0) Etat.etat.enCours.debut = new Date().toISOString();
   j[exo.id][i].fait = !deja;
   if (!deja && j[exo.id][i].poids) {
     Etat.etat.dernieres[exo.id] = { poids: j[exo.id][i].poids, date: new Date().toISOString() };
@@ -104,6 +173,7 @@ function validerSerie(exo, i) {
   if (!deja && exo.recup && !exo.supersetDebut) {
     Etat.minuteur = { finA: Date.now() + exo.recup * 1000, total: exo.recup, nom: exo.nom, signale: false };
   }
+  if (!deja && navigator.vibrate) navigator.vibrate(30);
   rendre();
 }
 
@@ -111,12 +181,36 @@ function terminerSeance() {
   const e = Etat.etat;
   const s = seanceCourante();
   if (!s || !e.enCours) return;
+  const journal = journalCourant();
+  const compte = compterSeries(s, journal);
+
+  if (!toutesValidees(journal)) {
+    e.enCours = null;
+    Etat.minuteur = null;
+    sauver();
+    rendre();
+    return;
+  }
+  const reste = compte.total - compte.faites;
+  if (reste > 0 && !confirm(`Il reste ${reste} série(s). Terminer la séance quand même ?`)) return;
+
   const lignes = [];
+  const records = [];
   s.exercices.forEach((x) => {
     if (x.cardio) return;
-    const charges = (e.enCours.journal[x.id] || []).filter((r) => r.fait).map((r) => r.poids || "?");
+    const faites = (journal[x.id] || []).filter((r) => r.fait);
+    const charges = faites.map((r) => r.poids || "?");
     if (charges.length) lignes.push({ nom: x.nom, charges });
+    const meilleure = faites.map((r) => nombre(r.poids)).filter((n) => n != null)
+      .reduce((m, n) => (m == null || n > m ? n : m), null);
+    const r = Etat.reperes[x.nom];
+    if (r && r.max != null && meilleure != null && meilleure > r.max) {
+      records.push({ nom: x.nom, avant: r.max, apres: meilleure });
+    }
   });
+
+  const bilan = { nom: s.nom, faites: compte.faites, total: compte.total, minutes: minutesSeance(), records };
+
   if (lignes.length) {
     Store.journee(e).seances.push({
       prog: e.progActif,
@@ -129,6 +223,7 @@ function terminerSeance() {
   Etat.minuteur = null;
   sauver();
   rendre();
+  ouvrirModale("fin", bilan);
 }
 
 /* --- Rendu --- */
@@ -160,18 +255,28 @@ function rendreSeance(c) {
 
   if (!cles.length) {
     const v = el("div", "vide");
-    v.innerHTML = `<p>Aucun programme enregistre pour ${prog.nom}.</p>
-      <p class="doux">Les exercices se definissent dans le fichier programmes.js.</p>`;
+    v.innerHTML = `<p>Aucun programme enregistré pour ${prog.nom}.</p>
+      <p class="doux">Les exercices se définissent dans le fichier programmes.js.</p>`;
     c.appendChild(v);
     return;
   }
   if (cles.indexOf(Etat.etat.progActif) < 0) Etat.etat.progActif = cles[0];
 
+  Etat.reperes = calculerReperes();
+
+  const s = prog.seances[Etat.etat.progActif];
+  const journal = journalCourant();
+  const compte = compterSeries(s, journal);
+  const pct = compte.total ? Math.round((compte.faites / compte.total) * 100) : 0;
+
+  const hero = el("section", "hero");
+  hero.appendChild(el("div", "hero-date", jourLong()));
+
   const barre = el("div", "onglets-seance");
   cles.forEach((k) => {
     const b = el("button", "onglet-seance" + (k === Etat.etat.progActif ? " actif" : ""));
-    const s = prog.seances[k];
-    b.innerHTML = `<span class="lettre">${k}</span><span class="sous">${s.court || s.nom}</span>`;
+    const sk = prog.seances[k];
+    b.innerHTML = `<span class="lettre">${k}</span><span>${sk.court || sk.nom}</span>`;
     b.onclick = () => {
       Etat.etat.progActif = k;
       Etat.minuteur = null;
@@ -180,25 +285,25 @@ function rendreSeance(c) {
     };
     barre.appendChild(b);
   });
+  hero.appendChild(barre);
 
-  const s = prog.seances[Etat.etat.progActif];
-  const journal = journalCourant();
-  const total = s.exercices.filter((x) => !x.cardio).reduce((n, x) => n + x.series, 0);
-  const faites = s.exercices.filter((x) => !x.cardio)
-    .reduce((n, x) => n + journal[x.id].filter((r) => r.fait).length, 0);
+  hero.appendChild(el("h1", "hero-titre", s.nom));
+  const meta = el("div", "hero-meta");
+  meta.innerHTML = `<strong class="nb">${compte.faites} / ${compte.total}</strong><span>séries</span><span id="chrono" class="nb"></span>`;
+  hero.appendChild(meta);
+  const jauge = el("div", "progression");
+  const rempli = el("div");
+  rempli.style.width = pct + "%";
+  jauge.appendChild(rempli);
+  hero.appendChild(jauge);
+  c.appendChild(hero);
+  majChrono();
 
-  const compteur = el("div", "compteur");
-  compteur.innerHTML = `<strong>${faites}</strong><span>/${total}</span><em>series faites</em>`;
-
-  const haut = el("div", "haut");
-  haut.appendChild(barre);
-  haut.appendChild(compteur);
-  c.appendChild(haut);
-
-  s.exercices.forEach((exo) => c.appendChild(carteExercice(exo, journal[exo.id])));
+  const courante = s.exercices.findIndex((x) => !journal[x.id].every((l) => l.fait));
+  s.exercices.forEach((exo, i) => c.appendChild(carteExercice(exo, journal[exo.id], i, i === courante)));
 
   const actions = el("div", "actions");
-  const bt = el("button", "action", "Terminer la seance " + Etat.etat.progActif);
+  const bt = el("button", "action" + (compte.faites ? " primaire" : ""), "Terminer la séance");
   bt.onclick = terminerSeance;
   const bh = el("button", "action etroit", "Historique");
   bh.onclick = () => ouvrirModale("historique");
@@ -207,32 +312,68 @@ function rendreSeance(c) {
   c.appendChild(actions);
 
   const pied = el("p", "pied");
-  pied.textContent = "Les refs avec un ? ne sont pas explicites dans la feuille de salle. Photographie la machine une fois sur place.";
+  pied.textContent = "Les refs en orange avec un ? ne sont pas explicites dans la feuille de salle. Photographie la machine une fois sur place.";
   c.appendChild(pied);
 }
 
-function carteExercice(exo, lignes) {
+function majChrono() {
+  const z = $("#chrono");
+  if (!z) return;
+  const m = minutesSeance();
+  z.textContent = m == null ? "" : "· " + m + " min";
+}
+
+function carteExercice(exo, lignes, index, estCourante) {
   const complet = lignes.every((l) => l.fait);
-  const carte = el("section", "carte" + (complet ? " complet" : "") + (exo.supersetFin ? " suite" : ""));
+  const record = !exo.cardio && lignes.some((l) => l.fait && estRecord(exo, l.poids));
+  const carte = el("section", "carte" + (complet ? " complet" : "") + (estCourante ? " courante" : "") + (exo.supersetFin ? " suite" : ""));
 
   if (exo.supersetDebut) {
-    carte.appendChild(el("div", "superset", "Superset, enchaine avec l'exercice suivant sans repos"));
+    carte.appendChild(el("div", "superset", "Superset · enchaîne sans repos"));
   }
 
   const tete = el("div", "tete");
   const g = el("div", "tete-gauche");
-  g.appendChild(el("h2", null, exo.nom));
-  g.appendChild(el("p", "muscles", exo.muscles));
-  const ref = el("div", "ref" + (exo.refSure ? "" : " incertain"), exo.ref + (exo.refSure ? "" : " ?"));
+  g.appendChild(el("span", "rang", String(index + 1).padStart(2, "0")));
+  const titres = el("div");
+  titres.appendChild(el("h2", null, exo.nom));
+  titres.appendChild(el("p", "muscles", exo.muscles));
+  g.appendChild(titres);
   tete.appendChild(g);
-  tete.appendChild(ref);
+
+  const d = el("div", "tete-droite");
+  if (record) d.appendChild(el("span", "badge record", "Record"));
+  else if (complet) d.appendChild(el("span", "badge fini", "Fait"));
+  d.appendChild(el("span", "ref" + (exo.refSure ? "" : " incertain"), exo.ref + (exo.refSure ? "" : " ?")));
+  tete.appendChild(d);
   carte.appendChild(tete);
 
   if (exo.refNote) carte.appendChild(el("p", "refnote", exo.refNote));
 
   const barre = el("div", "chiffres");
-  const vignettes = el("div", "vignettes");
+  const cible = el("div", "cible");
+  const rep = Etat.reperes[exo.nom];
+  const derniere = Etat.etat.dernieres[exo.id];
+  if (exo.cardio) {
+    cible.innerHTML = `<div class="gros">${exo.duree}</div><div class="recup">cardio</div>`;
+  } else {
+    const repos = exo.supersetDebut ? "pas de repos" : (exo.recup ? "repos " + mmss(exo.recup) : "repos libre");
+    const chiffre = exo.resume ? exo.resume : `${exo.series}<span>×</span>${exo.reps}`;
+    cible.innerHTML = `<div class="gros">${chiffre}</div><div class="recup">${repos}</div>`;
+    const dl = el("div", "derniere");
+    if (rep && rep.derniere && rep.derniere.length) {
+      dl.innerHTML = "Dernière fois <b class=\"nb\"></b>";
+      dl.querySelector("b").textContent = rep.derniere.map((x) => (nombre(x) != null ? fmt(nombre(x)) : x)).join(" · ") + " kg";
+      cible.appendChild(dl);
+    } else if (derniere) {
+      dl.innerHTML = "Dernière fois <b class=\"nb\"></b>";
+      dl.querySelector("b").textContent = derniere.poids + " kg";
+      cible.appendChild(dl);
+    }
+  }
+  barre.appendChild(cible);
 
+  const vignettes = el("div", "vignettes");
   const bp = el("button", "vignette");
   const photo = Etat.photos[exo.id];
   if (photo) {
@@ -251,8 +392,8 @@ function carteExercice(exo, lignes) {
 
   if (exo.zones) {
     const bc = el("button", "vignette");
-    bc.innerHTML = corpsSVG(exo.vue, exo.zones[exo.vue], 24);
-    bc.setAttribute("aria-label", "Muscles travailles, " + exo.nom);
+    bc.innerHTML = corpsSVG(exo.vue, exo.zones[exo.vue], 22);
+    bc.setAttribute("aria-label", "Muscles travaillés, " + exo.nom);
     bc.onclick = () => ouvrirModale("corps", exo);
     vignettes.appendChild(bc);
   }
@@ -262,25 +403,16 @@ function carteExercice(exo, lignes) {
     a.href = "https://www.youtube.com/results?search_query=" + encodeURIComponent(exo.video);
     a.target = "_blank";
     a.rel = "noopener noreferrer";
-    a.setAttribute("aria-label", "Voir la technique en video, " + exo.nom);
+    a.setAttribute("aria-label", "Voir la technique en vidéo, " + exo.nom);
     a.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M10.2 8.6 L15.6 12 L10.2 15.4 Z" fill="currentColor" stroke="none"/></svg>`;
     vignettes.appendChild(a);
   }
-
-  const droite = el("div", "serie-info");
-  const derniere = Etat.etat.dernieres[exo.id];
-  if (exo.cardio) {
-    droite.innerHTML = `<div class="gros">${exo.duree}</div>`;
-  } else {
-    const repos = exo.supersetDebut ? "pas de repos" : (exo.recup ? "repos " + mmss(exo.recup) : "repos libre");
-    const chiffre = exo.resume ? exo.resume : `${exo.series} <span>x</span> ${exo.reps}`;
-    droite.innerHTML = `<div class="gros">${chiffre}</div><div class="recup">${repos}</div>`;
-    if (derniere) droite.appendChild(el("div", "derniere", "derniere fois " + derniere.poids + " kg"));
-  }
-
   barre.appendChild(vignettes);
-  barre.appendChild(droite);
   carte.appendChild(barre);
+
+  const placeholder = rep && rep.derniere && rep.derniere.length
+    ? rep.derniere[rep.derniere.length - 1]
+    : (derniere ? derniere.poids : "0");
 
   const liste = el("div", "series");
   lignes.forEach((ligne, i) => {
@@ -290,8 +422,10 @@ function carteExercice(exo, lignes) {
       const champ = el("input");
       champ.type = "number";
       champ.inputMode = "decimal";
+      champ.step = "any";
       champ.value = ligne.poids;
-      champ.placeholder = derniere ? derniere.poids : "--";
+      champ.placeholder = placeholder;
+      champ.setAttribute("aria-label", "Charge en kg, série " + (i + 1));
       champ.oninput = (ev) => {
         journalCourant()[exo.id][i].poids = ev.target.value;
         sauver();
@@ -299,10 +433,12 @@ function carteExercice(exo, lignes) {
       const w = el("div", "champ-kg");
       w.appendChild(champ);
       w.appendChild(el("span", "unite", "kg"));
+      if (ligne.fait && estRecord(exo, ligne.poids)) w.appendChild(el("span", "pr", "PR"));
       r.appendChild(w);
     }
-    const b = el("button", "check", "\u2713");
-    b.setAttribute("aria-label", ligne.fait ? "Annuler cette serie" : "Valider cette serie");
+    const b = el("button", "check");
+    b.innerHTML = ICONE_CHECK;
+    b.setAttribute("aria-label", ligne.fait ? "Annuler cette série" : "Valider cette série");
     b.onclick = () => validerSerie(exo, i);
     r.appendChild(b);
     liste.appendChild(r);
@@ -319,6 +455,28 @@ function rendrePoids(c) {
   const moy = Store.moyenne7(e);
   const tous = Store.poids(e);
 
+  const stat = el("section", "carte");
+  stat.appendChild(el("div", "etiquette", "Moyenne sur 7 jours"));
+  if (moy) {
+    const v = el("div", "grand-chiffre");
+    v.innerHTML = `${fmt(moy.valeur, 1)}<span>kg</span>`;
+    stat.appendChild(v);
+    const dernier = tous[tous.length - 1].date;
+    const avant = new Date(dernier);
+    avant.setDate(avant.getDate() - 7);
+    const prec = Store.moyenne7(e, avant.toISOString());
+    if (prec) {
+      const diff = moy.valeur - prec.valeur;
+      const signe = diff > 0.05 ? "+" : (diff < -0.05 ? "-" : "");
+      const txt = signe ? `${signe}${fmt(Math.abs(diff), 1)} kg sur une semaine` : "Stable sur une semaine";
+      stat.appendChild(el("span", "ecart", txt));
+    }
+    stat.appendChild(el("p", "doux", `Calculée sur ${moy.n} pesée(s).`));
+  } else {
+    stat.appendChild(el("p", "doux", "Pas encore de pesée enregistrée."));
+  }
+  c.appendChild(stat);
+
   const bloc = el("section", "carte");
   bloc.appendChild(el("h2", null, "Poids du jour"));
   const ligne = el("div", "saisie-poids");
@@ -327,11 +485,12 @@ function rendrePoids(c) {
   champ.step = "0.1";
   champ.inputMode = "decimal";
   champ.placeholder = tous.length ? String(tous[tous.length - 1].kg) : "72.0";
+  champ.setAttribute("aria-label", "Poids du jour en kg");
   if (typeof jour.poids === "number") champ.value = jour.poids;
-  const b = el("button", "action compact", "Enregistrer");
+  const b = el("button", "action compact primaire", "Enregistrer");
   b.onclick = () => {
-    const v = parseFloat(String(champ.value).replace(",", "."));
-    jour.poids = isNaN(v) ? null : v;
+    const v = nombre(champ.value);
+    jour.poids = v;
     sauver();
     rendre();
   };
@@ -339,66 +498,109 @@ function rendrePoids(c) {
   ligne.appendChild(el("span", "unite", "kg"));
   ligne.appendChild(b);
   bloc.appendChild(ligne);
-  bloc.appendChild(el("p", "pied", "Pese-toi au reveil, a jeun, toujours dans les memes conditions."));
+  bloc.appendChild(el("p", "pied", "Pèse-toi au réveil, à jeun, toujours dans les mêmes conditions."));
   c.appendChild(bloc);
-
-  const stat = el("section", "carte");
-  stat.appendChild(el("h2", null, "Moyenne sur 7 jours"));
-  if (moy) {
-    const v = el("div", "gros grand", moy.valeur.toFixed(2) + " kg");
-    stat.appendChild(v);
-    stat.appendChild(el("p", "doux", `Calculee sur ${moy.n} pesee(s).`));
-  } else {
-    stat.appendChild(el("p", "doux", "Pas encore de pesee enregistree."));
-  }
-  stat.appendChild(el("p", "pied", "C'est cette moyenne qui compte, pas la pesee du jour : le poids varie de plus d'un kilo en 24 heures avec l'eau et la digestion."));
-  c.appendChild(stat);
 
   if (tous.length > 1) {
     const g = el("section", "carte");
     g.appendChild(el("h2", null, "Courbe"));
-    g.innerHTML += courbeSVG(tous);
+    g.insertAdjacentHTML("beforeend", courbeSVG(tous.slice(-60)));
     c.appendChild(g);
   }
+
+  c.appendChild(el("p", "pied", "C'est la moyenne qui compte, pas la pesée du jour : le poids varie de plus d'un kilo en 24 heures avec l'eau et la digestion."));
 }
 
 function courbeSVG(points) {
-  const w = 300, h = 110, m = 8;
-  const ks = points.map((p) => p.kg);
+  const e = Etat.etat;
+  const w = 300, h = 140, m = 6;
+  const moyennes = points.map((p) => {
+    const r = Store.moyenne7(e, p.date);
+    return r ? r.valeur : p.kg;
+  });
+  const ks = points.map((p) => p.kg).concat(moyennes);
   const min = Math.min.apply(null, ks), max = Math.max.apply(null, ks);
   const span = max - min || 1;
   const x = (i) => m + (i * (w - 2 * m)) / Math.max(1, points.length - 1);
   const y = (k) => h - m - ((k - min) / span) * (h - 2 * m);
-  const d = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(p.kg).toFixed(1)}`).join(" ");
+  const trace = (vals) => vals.map((k, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(k).toFixed(1)}`).join(" ");
+  const brut = trace(points.map((p) => p.kg));
+  const lisse = trace(moyennes);
+  const aire = `${lisse} L${x(points.length - 1).toFixed(1)} ${h} L${x(0).toFixed(1)} ${h} Z`;
   return `<svg viewBox="0 0 ${w} ${h}" class="courbe" preserveAspectRatio="none" aria-label="Courbe de poids">
-    <path d="${d}" fill="none" stroke="var(--signal)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="${aire}" fill="var(--signal-fond)" stroke="none"/>
+    <path d="${brut}" fill="none" stroke="var(--doux)" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" opacity="0.6"/>
+    <path d="${lisse}" fill="none" stroke="var(--signal)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
   </svg>
-  <div class="bornes"><span>${min.toFixed(1)} kg</span><span>${max.toFixed(1)} kg</span></div>`;
+  <div class="bornes"><span>min ${fmt(min, 1)} kg</span><span>max ${fmt(max, 1)} kg</span></div>
+  <div class="legende"><span><i style="background:var(--signal)"></i>moyenne 7 j</span><span><i style="background:var(--doux)"></i>pesées</span></div>`;
 }
 
-/* --- Bilan, phase 2 --- */
+/* --- Bilan --- */
+
+function lundiDe(dateIso) {
+  const x = new Date(dateIso + "T12:00:00");
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return aujourdhui(x);
+}
+
+function assiduite() {
+  const liste = Store.seances(Etat.etat);
+  const ilYa = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return aujourdhui(d); };
+  const sur7 = liste.filter((s) => s.date >= ilYa(6)).length;
+  const sur30 = liste.filter((s) => s.date >= ilYa(29)).length;
+  const semaines = new Set(liste.map((s) => lundiDe(s.date)));
+  let cur = lundiDe(aujourdhui());
+  const precedente = (l) => { const d = new Date(l + "T12:00:00"); d.setDate(d.getDate() - 7); return aujourdhui(d); };
+  // La semaine en cours sans seance ne casse pas la serie : elle n'est pas finie.
+  if (!semaines.has(cur)) cur = precedente(cur);
+  let suite = 0;
+  while (semaines.has(cur)) { suite += 1; cur = precedente(cur); }
+  return { sur7, sur30, suite, total: liste.length };
+}
 
 function rendreBilan(c) {
+  const a = assiduite();
+  const st = el("section", "carte");
+  st.appendChild(el("div", "etiquette", "Assiduité"));
+  const t = el("div", "tuiles");
+  [
+    [a.suite, a.suite > 1 ? "semaines d'affilée" : "semaine d'affilée", true],
+    [a.sur7, "séance(s) sur 7 jours"],
+    [a.sur30, "séance(s) sur 30 jours"],
+    [a.total, "séance(s) au total"],
+  ].forEach(([v, lib, neon]) => {
+    const d = el("div", "tuile");
+    d.appendChild(el("div", "valeur" + (neon ? " neon" : ""), String(v)));
+    d.appendChild(el("div", "libelle", lib));
+    t.appendChild(d);
+  });
+  st.appendChild(t);
+  c.appendChild(st);
+
   const b = el("section", "carte");
   b.appendChild(el("h2", null, "Bilan alimentaire"));
-  b.innerHTML += `
-    <p class="doux">Phase suivante : journal des repas, objectif calorique et proteines, confronte a la courbe de poids.</p>
-    <p class="pied">Les calories brulees a la salle ne seront pas creditees comme un bonus a manger : elles sont deja comprises
-    dans la depense quotidienne, et leur estimation se trompe souvent de 30 a 50 pour cent. L'objectif s'ajustera sur la
-    courbe de poids reelle, qui est la seule mesure fiable.</p>`;
+  b.insertAdjacentHTML("beforeend", `
+    <p class="doux">Phase suivante : journal des repas, objectif calorique et protéines, confronté à la courbe de poids.</p>
+    <p class="pied">Les calories brûlées à la salle ne seront pas créditées comme un bonus à manger : elles sont déjà comprises
+    dans la dépense quotidienne, et leur estimation se trompe souvent de 30 à 50 pour cent. L'objectif s'ajustera sur la
+    courbe de poids réelle, qui est la seule mesure fiable.</p>`);
   c.appendChild(b);
 
   const r = el("section", "carte");
-  r.appendChild(el("h2", null, "Donnees"));
+  r.appendChild(el("h2", null, "Données"));
   const g = el("div", "actions");
-  const be = el("button", "action", "Exporter une sauvegarde");
+  g.style.marginTop = "12px";
+  const be = el("button", "action", "Exporter");
+  be.style.background = "var(--carte-haut)";
   be.onclick = exporter;
-  const bi = el("button", "action", "Importer un fichier");
+  const bi = el("button", "action", "Importer");
+  bi.style.background = "var(--carte-haut)";
   bi.onclick = () => $("#fichier-import").click();
   g.appendChild(be);
   g.appendChild(bi);
   r.appendChild(g);
-  r.appendChild(el("p", "pied", "Les donnees vivent dans ce navigateur, sur cet appareil. Pas de synchronisation entre telephones : l'export est la sauvegarde et le moyen de transferer."));
+  r.appendChild(el("p", "pied", "Les données vivent dans ce navigateur, sur cet appareil. Pas de synchronisation entre téléphones : l'export est la sauvegarde et le moyen de transférer."));
   c.appendChild(r);
 }
 
@@ -410,6 +612,7 @@ function ouvrirModale(type, exo) {
   const corps = $("#modale-corps");
   corps.innerHTML = "";
   f.hidden = false;
+  $("#modale-fermer").textContent = type === "fin" ? "Bien joué" : "Fermer";
 
   if (type === "photo") {
     const img = el("img", "photo-pleine");
@@ -419,9 +622,12 @@ function ouvrirModale(type, exo) {
     corps.appendChild(el("div", "titre-modale", exo.nom));
     corps.appendChild(el("div", "doux", "Ref " + exo.ref));
     const g = el("div", "actions");
+    g.style.marginTop = "14px";
     const br = el("button", "action", "Remplacer");
+    br.style.background = "var(--carte-haut)";
     br.onclick = () => { fermerModale(); choisirPhoto(exo); };
     const bs = el("button", "action", "Supprimer");
+    bs.style.background = "var(--carte-haut)";
     bs.onclick = async () => {
       await Photos.supprimer(Etat.etat.profil, exo.id);
       delete Etat.photos[exo.id];
@@ -447,19 +653,19 @@ function ouvrirModale(type, exo) {
     const zs = exo.zones.face.concat(exo.zones.dos).filter((v, i, a) => a.indexOf(v) === i);
     zs.forEach((z) => past.appendChild(el("span", "pastille", NOMS_ZONES[z] || z)));
     corps.appendChild(past);
-    corps.appendChild(el("p", "pied", "Schema indicatif. Les zones montrent ce que l'exercice sollicite, pas le detail anatomique."));
+    corps.appendChild(el("p", "pied", "Schéma indicatif. Les zones montrent ce que l'exercice sollicite, pas le détail anatomique."));
   }
 
   if (type === "historique") {
-    corps.appendChild(el("div", "titre-modale", "Historique des seances"));
+    corps.appendChild(el("div", "titre-modale", "Historique"));
     const liste = Store.seances(Etat.etat);
     if (!liste.length) {
-      corps.appendChild(el("p", "doux", "Rien pour l'instant. Une seance est archivee quand tu appuies sur Terminer la seance."));
+      corps.appendChild(el("p", "doux", "Rien pour l'instant. Une séance est archivée quand tu appuies sur Terminer la séance."));
     } else {
       liste.forEach((s) => {
         const b = el("div", "bloc-histo");
         const t = el("div", "ligne-histo-tete");
-        t.appendChild(el("span", "fort", "Seance " + s.prog));
+        t.appendChild(el("span", "fort", "Séance " + s.prog));
         t.appendChild(el("span", "doux", jourCourt(s.date)));
         b.appendChild(t);
         s.lignes.forEach((l) => {
@@ -470,6 +676,44 @@ function ouvrirModale(type, exo) {
         });
         corps.appendChild(b);
       });
+    }
+  }
+
+  if (type === "fin") {
+    const b = exo;
+    const tete = el("div", "fin-tete");
+    const rond = el("div", "fin-cercle");
+    rond.innerHTML = ICONE_CHECK;
+    tete.appendChild(rond);
+    tete.appendChild(el("div", "titre-modale", "Séance terminée"));
+    tete.appendChild(el("div", "doux", b.nom));
+    corps.appendChild(tete);
+
+    const t = el("div", "tuiles");
+    const tuiles = [
+      [`${b.faites}/${b.total}`, "séries validées", true],
+      [b.minutes == null ? "-" : b.minutes + " min", "durée"],
+    ];
+    tuiles.forEach(([v, lib, neon]) => {
+      const d = el("div", "tuile");
+      d.appendChild(el("div", "valeur" + (neon ? " neon" : ""), v));
+      d.appendChild(el("div", "libelle", lib));
+      t.appendChild(d);
+    });
+    corps.appendChild(t);
+
+    if (b.records.length) {
+      const l = el("div", "liste-records");
+      l.appendChild(el("div", "etiquette", b.records.length > 1 ? b.records.length + " records battus" : "Record battu"));
+      b.records.forEach((r) => {
+        const ligne = el("div", "ligne-record");
+        ligne.appendChild(el("span", null, r.nom));
+        ligne.appendChild(el("span", "chiffre", `${fmt(r.avant)} → ${fmt(r.apres)} kg`));
+        l.appendChild(ligne);
+      });
+      corps.appendChild(l);
+    } else {
+      corps.appendChild(el("p", "pied", "Pas de nouveau record cette fois. La régularité compte plus que chaque séance prise à part."));
     }
   }
 }
@@ -525,12 +769,12 @@ async function exporter() {
 async function recevoirImport(ev) {
   const fichier = ev.target.files && ev.target.files[0];
   if (!fichier) return;
-  if (!confirm("Importer dans le profil " + programme().nom + " ? Les donnees actuelles de ce profil seront remplacees.")) return;
+  if (!confirm("Importer dans le profil " + programme().nom + " ? Les données actuelles de ce profil seront remplacées.")) return;
   try {
     const paquet = JSON.parse(await fichier.text());
     const bilan = await Transfert.importer(paquet, Etat.etat.profil);
     await charger(Etat.etat.profil);
-    alerte(`Import termine : ${bilan.seances} seance(s), ${bilan.photos} photo(s).`);
+    alerte(`Import terminé : ${bilan.seances} séance(s), ${bilan.photos} photo(s).`);
   } catch (e) {
     alerte("Import impossible : " + e.message);
   }
@@ -545,8 +789,8 @@ function rendreMinuteur() {
   const fini = reste === 0;
   z.hidden = false;
   z.classList.toggle("fini", fini);
-  $("#minuteur-nom").textContent = fini ? "Repos termine" : "Repos, " + Etat.minuteur.nom;
-  $("#minuteur-temps").textContent = mmss(reste);
+  $("#minuteur-nom").textContent = fini ? "Repos terminé, série suivante" : "Repos · " + Etat.minuteur.nom;
+  $("#minuteur-temps").textContent = fini ? "Go" : mmss(reste);
   $("#minuteur-jauge").style.width = (reste / Etat.minuteur.total) * 100 + "%";
   if (fini && !Etat.minuteur.signale) {
     Etat.minuteur.signale = true;
@@ -588,10 +832,11 @@ function init() {
   });
   $("#minuteur-stop").addEventListener("click", () => { Etat.minuteur = null; rendreMinuteur(); });
   document.querySelectorAll("#nav button").forEach((b) => {
-    b.addEventListener("click", () => { Etat.vue = b.dataset.vue; rendre(); });
+    b.addEventListener("click", () => { Etat.vue = b.dataset.vue; window.scrollTo(0, 0); rendre(); });
   });
-  document.addEventListener("visibilitychange", rendreMinuteur);
+  document.addEventListener("visibilitychange", () => { rendreMinuteur(); majChrono(); });
   setInterval(rendreMinuteur, 500);
+  setInterval(majChrono, 15000);
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
