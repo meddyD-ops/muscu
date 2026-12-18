@@ -32,7 +32,8 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
-body { padding-bottom: calc(170px + env(safe-area-inset-bottom)); }
+/* Marge basse pour que le minuteur ne cache jamais le bas de la page */
+body { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
 
 button, input { font-family: inherit; }
 button { cursor: pointer; transition: transform 0.12s ease, background-color 0.2s ease, color 0.2s ease; }
@@ -256,7 +257,7 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 
 .num { font-size: 13px; font-weight: 800; min-width: 28px; color: var(--doux); font-variant-numeric: tabular-nums; }
 .champ-kg { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
-.champ-kg input, .saisie-poids input {
+.champ-kg input {
   width: 88px;
   background: var(--fond);
   border: 1px solid var(--trait);
@@ -267,8 +268,8 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
   padding: 8px 10px;
   font-variant-numeric: tabular-nums;
 }
-.champ-kg input:focus, .saisie-poids input:focus { border-color: var(--signal); outline: none; }
-.champ-kg input::placeholder, .saisie-poids input::placeholder { color: #4A4F57; }
+.champ-kg input:focus { border-color: var(--signal); outline: none; }
+.champ-kg input::placeholder { color: #4A4F57; }
 .serie.ok .champ-kg input { background: transparent; border-color: transparent; color: var(--signal); }
 .unite { font-size: 13px; color: var(--doux); font-weight: 600; }
 .pr { font-size: 10px; font-weight: 900; color: var(--sur-signal); background: var(--signal); border-radius: 6px; padding: 2px 5px; margin-left: 2px; }
@@ -305,7 +306,6 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
   font-weight: 700;
 }
 .action.etroit { flex: 0 0 auto; padding: 15px 18px; color: var(--doux); }
-.action.compact { flex: 0 0 auto; padding: 11px 16px; font-size: 14px; }
 .action.primaire { background: var(--signal); color: var(--sur-signal); font-weight: 800; }
 .action.pleine { width: 100%; margin-top: 16px; }
 
@@ -316,19 +316,7 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 
 .etiquette { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--doux); }
 
-/* Poids et bilan */
-
-.grand-chiffre { font-size: 52px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; margin-top: 10px; font-variant-numeric: tabular-nums; }
-.grand-chiffre span { font-size: 20px; color: var(--doux); font-weight: 700; margin-left: 4px; letter-spacing: 0; }
-.ecart { display: inline-block; margin-top: 10px; font-size: 13px; font-weight: 700; color: var(--texte); background: var(--carte-haut); border-radius: 999px; padding: 5px 11px; }
-
-.saisie-poids { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.saisie-poids .action { margin-left: auto; }
-
-.courbe { width: 100%; height: 140px; margin-top: 14px; display: block; overflow: visible; }
-.bornes { display: flex; justify-content: space-between; font-size: 11px; color: var(--doux); margin-top: 6px; font-variant-numeric: tabular-nums; }
-.legende { display: flex; gap: 14px; font-size: 12px; color: var(--doux); margin-top: 10px; }
-.legende i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+/* Tuiles de l'ecran de fin */
 
 .tuiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .tuile { background: var(--carte-haut); border-radius: 14px; padding: 12px; }
@@ -342,7 +330,7 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
   position: fixed;
   left: 10px;
   right: 10px;
-  bottom: calc(74px + env(safe-area-inset-bottom));
+  bottom: calc(10px + env(safe-area-inset-bottom));
   background: var(--signal);
   color: var(--sur-signal);
   border-radius: 20px;
@@ -370,37 +358,6 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 #minuteur.fini { animation: battement 1s ease-in-out infinite; }
 
 @keyframes battement { 50% { transform: scale(1.02); } }
-
-/* Navigation */
-
-#nav {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  background: rgba(14, 15, 18, 0.94);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  border-top: 1px solid var(--trait);
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-  z-index: 11;
-}
-#nav button {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 8px 0;
-  background: transparent;
-  border: none;
-  color: var(--doux);
-  font-size: 11px;
-  font-weight: 700;
-}
-#nav svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#nav button.actif { color: var(--signal); }
 
 /* Modale */
 

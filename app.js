@@ -4,7 +4,6 @@
 const Etat = {
   etat: null,
   photos: {},
-  vue: "seance",
   minuteur: null,     // { finA, total, nom }
   modale: null,
   ciblephoto: null,
@@ -232,11 +231,8 @@ function rendre() {
   rendreEntete();
   const c = $("#contenu");
   c.innerHTML = "";
-  if (Etat.vue === "seance") rendreSeance(c);
-  else if (Etat.vue === "poids") rendrePoids(c);
-  else rendreBilan(c);
+  rendreSeance(c);
   rendreMinuteur();
-  rendreNav();
 }
 
 function rendreEntete() {
@@ -447,163 +443,6 @@ function carteExercice(exo, lignes, index, estCourante) {
   return carte;
 }
 
-/* --- Poids --- */
-
-function rendrePoids(c) {
-  const e = Etat.etat;
-  const jour = Store.journee(e, aujourdhui());
-  const moy = Store.moyenne7(e);
-  const tous = Store.poids(e);
-
-  const stat = el("section", "carte");
-  stat.appendChild(el("div", "etiquette", "Moyenne sur 7 jours"));
-  if (moy) {
-    const v = el("div", "grand-chiffre");
-    v.innerHTML = `${fmt(moy.valeur, 1)}<span>kg</span>`;
-    stat.appendChild(v);
-    const dernier = tous[tous.length - 1].date;
-    const avant = new Date(dernier);
-    avant.setDate(avant.getDate() - 7);
-    const prec = Store.moyenne7(e, avant.toISOString());
-    if (prec) {
-      const diff = moy.valeur - prec.valeur;
-      const signe = diff > 0.05 ? "+" : (diff < -0.05 ? "-" : "");
-      const txt = signe ? `${signe}${fmt(Math.abs(diff), 1)} kg sur une semaine` : "Stable sur une semaine";
-      stat.appendChild(el("span", "ecart", txt));
-    }
-    stat.appendChild(el("p", "doux", `Calculée sur ${moy.n} pesée(s).`));
-  } else {
-    stat.appendChild(el("p", "doux", "Pas encore de pesée enregistrée."));
-  }
-  c.appendChild(stat);
-
-  const bloc = el("section", "carte");
-  bloc.appendChild(el("h2", null, "Poids du jour"));
-  const ligne = el("div", "saisie-poids");
-  const champ = el("input");
-  champ.type = "number";
-  champ.step = "0.1";
-  champ.inputMode = "decimal";
-  champ.placeholder = tous.length ? String(tous[tous.length - 1].kg) : "72.0";
-  champ.setAttribute("aria-label", "Poids du jour en kg");
-  if (typeof jour.poids === "number") champ.value = jour.poids;
-  const b = el("button", "action compact primaire", "Enregistrer");
-  b.onclick = () => {
-    const v = nombre(champ.value);
-    jour.poids = v;
-    sauver();
-    rendre();
-  };
-  ligne.appendChild(champ);
-  ligne.appendChild(el("span", "unite", "kg"));
-  ligne.appendChild(b);
-  bloc.appendChild(ligne);
-  bloc.appendChild(el("p", "pied", "Pèse-toi au réveil, à jeun, toujours dans les mêmes conditions."));
-  c.appendChild(bloc);
-
-  if (tous.length > 1) {
-    const g = el("section", "carte");
-    g.appendChild(el("h2", null, "Courbe"));
-    g.insertAdjacentHTML("beforeend", courbeSVG(tous.slice(-60)));
-    c.appendChild(g);
-  }
-
-  c.appendChild(el("p", "pied", "C'est la moyenne qui compte, pas la pesée du jour : le poids varie de plus d'un kilo en 24 heures avec l'eau et la digestion."));
-}
-
-function courbeSVG(points) {
-  const e = Etat.etat;
-  const w = 300, h = 140, m = 6;
-  const moyennes = points.map((p) => {
-    const r = Store.moyenne7(e, p.date);
-    return r ? r.valeur : p.kg;
-  });
-  const ks = points.map((p) => p.kg).concat(moyennes);
-  const min = Math.min.apply(null, ks), max = Math.max.apply(null, ks);
-  const span = max - min || 1;
-  const x = (i) => m + (i * (w - 2 * m)) / Math.max(1, points.length - 1);
-  const y = (k) => h - m - ((k - min) / span) * (h - 2 * m);
-  const trace = (vals) => vals.map((k, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(k).toFixed(1)}`).join(" ");
-  const brut = trace(points.map((p) => p.kg));
-  const lisse = trace(moyennes);
-  const aire = `${lisse} L${x(points.length - 1).toFixed(1)} ${h} L${x(0).toFixed(1)} ${h} Z`;
-  return `<svg viewBox="0 0 ${w} ${h}" class="courbe" preserveAspectRatio="none" aria-label="Courbe de poids">
-    <path d="${aire}" fill="var(--signal-fond)" stroke="none"/>
-    <path d="${brut}" fill="none" stroke="var(--doux)" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" opacity="0.6"/>
-    <path d="${lisse}" fill="none" stroke="var(--signal)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
-  </svg>
-  <div class="bornes"><span>min ${fmt(min, 1)} kg</span><span>max ${fmt(max, 1)} kg</span></div>
-  <div class="legende"><span><i style="background:var(--signal)"></i>moyenne 7 j</span><span><i style="background:var(--doux)"></i>pesées</span></div>`;
-}
-
-/* --- Bilan --- */
-
-function lundiDe(dateIso) {
-  const x = new Date(dateIso + "T12:00:00");
-  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
-  return aujourdhui(x);
-}
-
-function assiduite() {
-  const liste = Store.seances(Etat.etat);
-  const ilYa = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return aujourdhui(d); };
-  const sur7 = liste.filter((s) => s.date >= ilYa(6)).length;
-  const sur30 = liste.filter((s) => s.date >= ilYa(29)).length;
-  const semaines = new Set(liste.map((s) => lundiDe(s.date)));
-  let cur = lundiDe(aujourdhui());
-  const precedente = (l) => { const d = new Date(l + "T12:00:00"); d.setDate(d.getDate() - 7); return aujourdhui(d); };
-  // La semaine en cours sans seance ne casse pas la serie : elle n'est pas finie.
-  if (!semaines.has(cur)) cur = precedente(cur);
-  let suite = 0;
-  while (semaines.has(cur)) { suite += 1; cur = precedente(cur); }
-  return { sur7, sur30, suite, total: liste.length };
-}
-
-function rendreBilan(c) {
-  const a = assiduite();
-  const st = el("section", "carte");
-  st.appendChild(el("div", "etiquette", "Assiduité"));
-  const t = el("div", "tuiles");
-  [
-    [a.suite, a.suite > 1 ? "semaines d'affilée" : "semaine d'affilée", true],
-    [a.sur7, "séance(s) sur 7 jours"],
-    [a.sur30, "séance(s) sur 30 jours"],
-    [a.total, "séance(s) au total"],
-  ].forEach(([v, lib, neon]) => {
-    const d = el("div", "tuile");
-    d.appendChild(el("div", "valeur" + (neon ? " neon" : ""), String(v)));
-    d.appendChild(el("div", "libelle", lib));
-    t.appendChild(d);
-  });
-  st.appendChild(t);
-  c.appendChild(st);
-
-  const b = el("section", "carte");
-  b.appendChild(el("h2", null, "Bilan alimentaire"));
-  b.insertAdjacentHTML("beforeend", `
-    <p class="doux">Phase suivante : journal des repas, objectif calorique et protéines, confronté à la courbe de poids.</p>
-    <p class="pied">Les calories brûlées à la salle ne seront pas créditées comme un bonus à manger : elles sont déjà comprises
-    dans la dépense quotidienne, et leur estimation se trompe souvent de 30 à 50 pour cent. L'objectif s'ajustera sur la
-    courbe de poids réelle, qui est la seule mesure fiable.</p>`);
-  c.appendChild(b);
-
-  const r = el("section", "carte");
-  r.appendChild(el("h2", null, "Données"));
-  const g = el("div", "actions");
-  g.style.marginTop = "12px";
-  const be = el("button", "action", "Exporter");
-  be.style.background = "var(--carte-haut)";
-  be.onclick = exporter;
-  const bi = el("button", "action", "Importer");
-  bi.style.background = "var(--carte-haut)";
-  bi.onclick = () => $("#fichier-import").click();
-  g.appendChild(be);
-  g.appendChild(bi);
-  r.appendChild(g);
-  r.appendChild(el("p", "pied", "Les données vivent dans ce navigateur, sur cet appareil. Pas de synchronisation entre téléphones : l'export est la sauvegarde et le moyen de transférer."));
-  c.appendChild(r);
-}
-
 /* --- Modales --- */
 
 function ouvrirModale(type, exo) {
@@ -677,6 +516,20 @@ function ouvrirModale(type, exo) {
         corps.appendChild(b);
       });
     }
+
+    // Sauvegarde : seul moyen de transferer les donnees d'un telephone a l'autre.
+    const g = el("div", "actions");
+    g.style.marginTop = "16px";
+    const be = el("button", "action", "Exporter");
+    be.style.background = "var(--carte-haut)";
+    be.onclick = exporter;
+    const bi = el("button", "action", "Importer");
+    bi.style.background = "var(--carte-haut)";
+    bi.onclick = () => $("#fichier-import").click();
+    g.appendChild(be);
+    g.appendChild(bi);
+    corps.appendChild(g);
+    corps.appendChild(el("p", "pied", "Les données vivent sur ce téléphone. L'export sert de sauvegarde et de transfert."));
   }
 
   if (type === "fin") {
@@ -773,6 +626,7 @@ async function recevoirImport(ev) {
   try {
     const paquet = JSON.parse(await fichier.text());
     const bilan = await Transfert.importer(paquet, Etat.etat.profil);
+    fermerModale();
     await charger(Etat.etat.profil);
     alerte(`Import terminé : ${bilan.seances} séance(s), ${bilan.photos} photo(s).`);
   } catch (e) {
@@ -798,12 +652,6 @@ function rendreMinuteur() {
   }
 }
 
-function rendreNav() {
-  document.querySelectorAll("#nav button").forEach((b) => {
-    b.classList.toggle("actif", b.dataset.vue === Etat.vue);
-  });
-}
-
 /* --- Demarrage --- */
 
 async function charger(profil) {
@@ -815,7 +663,6 @@ async function charger(profil) {
 
 function changerProfil(p) {
   Etat.minuteur = null;
-  Etat.vue = "seance";
   charger(p);
 }
 
@@ -831,9 +678,6 @@ function init() {
     rendreMinuteur();
   });
   $("#minuteur-stop").addEventListener("click", () => { Etat.minuteur = null; rendreMinuteur(); });
-  document.querySelectorAll("#nav button").forEach((b) => {
-    b.addEventListener("click", () => { Etat.vue = b.dataset.vue; window.scrollTo(0, 0); rendre(); });
-  });
   document.addEventListener("visibilitychange", () => { rendreMinuteur(); majChrono(); });
   setInterval(rendreMinuteur, 500);
   setInterval(majChrono, 15000);
