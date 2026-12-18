@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Muscu</title>
+<meta name="description" content="Suivi des seances de musculation, charges et poids de corps.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#101317">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Muscu">
+<link rel="apple-touch-icon" href="icone-192.png">
+<link rel="icon" href="icone-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header id="entete">
+  <div id="profils"></div>
+</header>
+
+<div id="alerte" hidden></div>
+
+<main id="contenu"></main>
+
+<div id="minuteur" hidden>
+  <div class="minuteur-haut">
+    <div>
+      <div id="minuteur-nom"></div>
+      <div id="minuteur-temps"></div>
+    </div>
+    <div class="minuteur-boutons">
+      <button id="minuteur-plus">+30 s</button>
+      <button id="minuteur-stop" class="primaire">C'est bon</button>
+    </div>
+  </div>
+  <div class="jauge"><div id="minuteur-jauge"></div></div>
+</div>
+
+<nav id="nav">
+  <button data-vue="seance" class="actif">Seance</button>
+  <button data-vue="poids">Poids</button>
+  <button data-vue="bilan">Bilan</button>
+</nav>
+
+<div id="modale" hidden>
+  <div id="modale-fond"></div>
+  <div id="modale-boite">
+    <div id="modale-corps"></div>
+    <button id="modale-fermer" class="action primaire pleine">Fermer</button>
+  </div>
+</div>
+
+<input id="fichier-photo" type="file" accept="image/*" capture="environment" hidden>
+<input id="fichier-import" type="file" accept="application/json,.json" hidden>
+
+<script src="programmes.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
