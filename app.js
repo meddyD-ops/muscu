@@ -679,6 +679,15 @@ function init() {
   });
   $("#minuteur-stop").addEventListener("click", () => { Etat.minuteur = null; rendreMinuteur(); });
   document.addEventListener("visibilitychange", () => { rendreMinuteur(); majChrono(); });
+  // Certaines versions d'iOS zooment encore au double appui malgre touch-action.
+  document.addEventListener("dblclick", (e) => e.preventDefault());
+  // iOS decale toute la page pour montrer le champ saisi et oublie parfois de la remettre en place.
+  document.addEventListener("focusout", () => {
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (!a || a.tagName !== "INPUT") window.scrollTo(0, 0);
+    }, 100);
+  });
   setInterval(rendreMinuteur, 500);
   setInterval(majChrono, 15000);
 

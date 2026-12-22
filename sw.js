@@ -1,7 +1,7 @@
 /* Service worker : l'app fonctionne hors ligne, utile quand le reseau passe mal en salle.
    Apres chaque mise a jour des fichiers, incremente VERSION pour forcer le rafraichissement. */
 
-const VERSION = "muscu-v6";
+const VERSION = "muscu-v7";
 const FICHIERS = [
   "./",
   "./index.html",

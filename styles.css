@@ -17,7 +17,8 @@
   --rayon: 18px;
 }
 
-* { box-sizing: border-box; }
+/* touch-action : pas de zoom quand on appuie deux fois vite. Le pincement reste possible. */
+* { box-sizing: border-box; touch-action: manipulation; }
 
 /* Les regles display plus bas gagneraient sur l'attribut hidden : on le remet au-dessus,
    sinon la modale masquee reste au-dessus de la page et avale tous les appuis. */
@@ -32,8 +33,24 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Le corps fait exactement la hauteur de l'ecran et ne defile pas : seul #page defile.
+   Le minuteur, pose hors de #page, ne peut donc pas partir avec le contenu.
+   En position fixed, iOS le decalait apres un zoom ou la fermeture du clavier. */
+html, body { height: 100vh; height: 100dvh; overflow: hidden; }
+body { position: relative; }
+@media (display-mode: standalone) {
+  html, body { height: 100vh; }
+}
+
 /* Marge basse pour que le minuteur ne cache jamais le bas de la page */
-body { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+#page {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: calc(120px + env(safe-area-inset-bottom));
+}
 
 button, input { font-family: inherit; }
 button { cursor: pointer; transition: transform 0.12s ease, background-color 0.2s ease, color 0.2s ease; }
@@ -327,7 +344,7 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 /* Minuteur */
 
 #minuteur {
-  position: fixed;
+  position: absolute;
   left: 10px;
   right: 10px;
   bottom: calc(10px + env(safe-area-inset-bottom));
@@ -372,6 +389,7 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
   max-width: 520px;
   max-height: 90vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   animation: monte 0.28s cubic-bezier(.2, .8, .2, 1);
 }
 @keyframes monte { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
