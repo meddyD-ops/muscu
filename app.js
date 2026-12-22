@@ -45,6 +45,49 @@ function fmt(n, dec) {
   return String(Math.round(n * p) / p).replace(".", ",");
 }
 
+/* Ne garde que des chiffres et une seule virgule */
+function nettoyerCharge(t) {
+  const p = String(t).replace(/\./g, ",").replace(/[^0-9,]/g, "").split(",");
+  return p.length > 1 ? p[0] + "," + p.slice(1).join("") : p[0];
+}
+
+/* Champ de charge sans historique d'annulation.
+   iOS propose "Annuler la saisie" quand on secoue le telephone des qu'une frappe est annulable, et
+   aucun reglage web ne le desactive. On bloque donc la frappe native et on ecrit la valeur nous-memes :
+   une valeur posee par le code n'entre pas dans l'historique. Le champ est en type text car
+   type number ne donne pas la position du curseur. */
+function brancherCharge(champ, enregistrer) {
+  const noter = () => enregistrer(champ.value.replace(",", "."));
+  champ.addEventListener("beforeinput", (e) => {
+    if (!e.cancelable) return;   // clavier Android en composition : l'evenement input prend le relais
+    e.preventDefault();
+    const type = e.inputType || "";
+    const v = champ.value;
+    let a = champ.selectionStart;
+    let b = champ.selectionEnd;
+    let ajout = "";
+    if (type.indexOf("insert") === 0) {
+      ajout = e.data != null ? e.data : (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
+    } else if (type.indexOf("delete") === 0) {
+      if (a === b) {
+        if (type === "deleteContentForward") b = Math.min(v.length, b + 1);
+        else if (type === "deleteContentBackward") a = Math.max(0, a - 1);
+        else a = 0;
+      }
+    } else return;
+    const avant = nettoyerCharge(v.slice(0, a) + ajout);
+    champ.value = nettoyerCharge(v.slice(0, a) + ajout + v.slice(b));
+    const pos = Math.min(avant.length, champ.value.length);
+    champ.setSelectionRange(pos, pos);
+    noter();
+  });
+  champ.addEventListener("input", () => {
+    const propre = nettoyerCharge(champ.value);
+    if (propre !== champ.value) champ.value = propre;
+    noter();
+  });
+}
+
 function sauver() {
   if (!Store.enregistrer(Etat.etat)) {
     alerte("Le navigateur a refusé d'enregistrer. Vérifie l'espace de stockage.");
@@ -416,16 +459,16 @@ function carteExercice(exo, lignes, index, estCourante) {
     r.appendChild(el("span", "num", exo.cardio ? "Fait" : (exo.libelleSerie || "S") + (i + 1)));
     if (!exo.cardio && !exo.sansCharge) {
       const champ = el("input");
-      champ.type = "number";
+      champ.type = "text";
       champ.inputMode = "decimal";
-      champ.step = "any";
-      champ.value = ligne.poids;
-      champ.placeholder = placeholder;
+      champ.autocomplete = "off";
+      champ.value = String(ligne.poids).replace(".", ",");
+      champ.placeholder = String(placeholder).replace(".", ",");
       champ.setAttribute("aria-label", "Charge en kg, série " + (i + 1));
-      champ.oninput = (ev) => {
-        journalCourant()[exo.id][i].poids = ev.target.value;
+      brancherCharge(champ, (v) => {
+        journalCourant()[exo.id][i].poids = v;
         sauver();
-      };
+      });
       const w = el("div", "champ-kg");
       w.appendChild(champ);
       w.appendChild(el("span", "unite", "kg"));
